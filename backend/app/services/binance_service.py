@@ -11,6 +11,10 @@ class BinanceService:
         self._status_lock = threading.Lock()
         self._feed_status = {}
 
+    def _candidate_urls(self):
+        candidates = [self.base_url, "https://api.binance.us", "https://api.binance.com"]
+        return list(dict.fromkeys(url.rstrip("/") for url in candidates if url))
+
     def _record_feed_status(self, feed_key, source, error=None):
         now = int(time.time() * 1000)
         with self._status_lock:
@@ -65,30 +69,31 @@ class BinanceService:
 
     def get_ticker(self, symbol: str = "BTCUSDT"):
         error_message = "No valid response received from Binance"
-        try:
-            url = f"{self.base_url}/api/v3/ticker/24hr"
-            params = {"symbol": symbol}
-            response = requests.get(url, params=params, timeout=5)
-            if response.status_code == 200:
-                data = response.json()
-                price = float(data.get("lastPrice", 0))
-                if price <= 0:
-                    raise ValueError("Binance returned an invalid ticker price")
-                self._record_feed_status(("ticker", symbol), "binance")
-                return {
-                    "symbol": symbol,
-                    "price": price,
-                    "priceChangePercent": float(data.get("priceChangePercent", 0)),
-                    "highPrice": float(data.get("highPrice", 0)),
-                    "lowPrice": float(data.get("lowPrice", 0)),
-                    "volume": float(data.get("volume", 0)),
-                    "quoteVolume": float(data.get("quoteVolume", 0)),
-                    "timestamp": int(time.time() * 1000)
-                }
-            error_message = f"Binance HTTP {response.status_code}"
-        except (requests.RequestException, ValueError, TypeError) as error:
-            error_message = f"{type(error).__name__}: {error}"[:200]
-            print(f"Error fetching ticker from Binance: {error}")
+        for base_url in self._candidate_urls():
+            try:
+                url = f"{base_url}/api/v3/ticker/24hr"
+                params = {"symbol": symbol}
+                response = requests.get(url, params=params, timeout=5)
+                if response.status_code == 200:
+                    data = response.json()
+                    price = float(data.get("lastPrice", 0))
+                    if price <= 0:
+                        raise ValueError("Binance returned an invalid ticker price")
+                    self._record_feed_status(("ticker", symbol), "binance")
+                    return {
+                        "symbol": symbol,
+                        "price": price,
+                        "priceChangePercent": float(data.get("priceChangePercent", 0)),
+                        "highPrice": float(data.get("highPrice", 0)),
+                        "lowPrice": float(data.get("lowPrice", 0)),
+                        "volume": float(data.get("volume", 0)),
+                        "quoteVolume": float(data.get("quoteVolume", 0)),
+                        "timestamp": int(time.time() * 1000)
+                    }
+                error_message = f"Binance HTTP {response.status_code}"
+            except (requests.RequestException, ValueError, TypeError) as error:
+                error_message = f"{type(error).__name__}: {error}"[:200]
+                print(f"Error fetching ticker from Binance: {error}")
         
         # Fallback realistic mock data if offline
         self._record_feed_status(("ticker", symbol), "fallback", error_message)
@@ -105,30 +110,31 @@ class BinanceService:
 
     def get_klines(self, symbol: str = "BTCUSDT", interval: str = "4h", limit: int = 100):
         error_message = "No valid response received from Binance"
-        try:
-            url = f"{self.base_url}/api/v3/klines"
-            params = {"symbol": symbol, "interval": interval, "limit": limit}
-            response = requests.get(url, params=params, timeout=5)
-            if response.status_code == 200:
-                raw_data = response.json()
-                if not raw_data:
-                    raise ValueError("Binance returned no candles")
-                candles = []
-                for k in raw_data:
-                    candles.append({
-                        "time": int(k[0] / 1000),
-                        "open": float(k[1]),
-                        "high": float(k[2]),
-                        "low": float(k[3]),
-                        "close": float(k[4]),
-                        "volume": float(k[5])
-                    })
-                self._record_feed_status(("klines", symbol, interval), "binance")
-                return candles
-            error_message = f"Binance HTTP {response.status_code}"
-        except (requests.RequestException, ValueError, TypeError, IndexError) as error:
-            error_message = f"{type(error).__name__}: {error}"[:200]
-            print(f"Error fetching klines from Binance: {error}")
+        for base_url in self._candidate_urls():
+            try:
+                url = f"{base_url}/api/v3/klines"
+                params = {"symbol": symbol, "interval": interval, "limit": limit}
+                response = requests.get(url, params=params, timeout=5)
+                if response.status_code == 200:
+                    raw_data = response.json()
+                    if not raw_data:
+                        raise ValueError("Binance returned no candles")
+                    candles = []
+                    for k in raw_data:
+                        candles.append({
+                            "time": int(k[0] / 1000),
+                            "open": float(k[1]),
+                            "high": float(k[2]),
+                            "low": float(k[3]),
+                            "close": float(k[4]),
+                            "volume": float(k[5])
+                        })
+                    self._record_feed_status(("klines", symbol, interval), "binance")
+                    return candles
+                error_message = f"Binance HTTP {response.status_code}"
+            except (requests.RequestException, ValueError, TypeError, IndexError) as error:
+                error_message = f"{type(error).__name__}: {error}"[:200]
+                print(f"Error fetching klines from Binance: {error}")
 
         # Fallback mock candles
         self._record_feed_status(("klines", symbol, interval), "fallback", error_message)
