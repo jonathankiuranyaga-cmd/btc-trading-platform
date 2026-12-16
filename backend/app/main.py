@@ -131,7 +131,60 @@ def get_tweets():
 
 @app.get("/api/signals/latest")
 def get_latest_signal(symbol: str = "BTCUSDT"):
-    return ai_signal_service.generate_signal(symbol)
+    try:
+        return ai_signal_service.generate_signal(symbol)
+    except Exception as error:
+        logger.exception("Failed to generate %s signal", symbol)
+        ticker = binance_service.get_ticker(symbol)
+        current_price = ticker["price"]
+        neutral_analysis = {
+            "trend": "SIDEWAYS",
+            "bias": "NEUTRAL",
+            "current_price": current_price,
+            "support": round(current_price * 0.98, 2),
+            "resistance": round(current_price * 1.02, 2),
+            "bos": False,
+            "choch": False,
+            "fvg": [],
+            "order_blocks": []
+        }
+        return {
+            "symbol": symbol,
+            "direction": "WAIT",
+            "classification": "NO TRADE",
+            "confidenceScore": 35,
+            "currentPrice": current_price,
+            "entryZone": f"{round(current_price * 0.998, 2)} - {round(current_price * 1.002, 2)}",
+            "stopLoss": current_price,
+            "takeProfit1": current_price,
+            "takeProfit2": current_price,
+            "takeProfit3": current_price,
+            "riskRewardRatio": 0.0,
+            "maxRiskPercent": 1.0,
+            "timeframeAnalysis": {
+                "fourHour": neutral_analysis,
+                "fifteenMin": neutral_analysis,
+                "threeMin": neutral_analysis,
+            },
+            "newsSentiment": "UNAVAILABLE",
+            "newsAnalysis": {
+                "status": "unavailable",
+                "sentiment": "UNAVAILABLE",
+                "score": 0,
+                "articlesAnalyzed": 0,
+                "sources": [],
+                "usedInSignal": False,
+                "contribution": 0,
+            },
+            "socialSentiment": "UNAVAILABLE",
+            "supportingReasons": [
+                "Live signal generation is temporarily unavailable.",
+                "Wait for market data and technical timeframes to recover.",
+            ],
+            "invalidationConditions": [
+                "Do not treat this fallback as an entry recommendation.",
+            ],
+        }
 
 @app.get("/api/trades/daily")
 def get_daily_paper_trades(day: Optional[str] = None):
