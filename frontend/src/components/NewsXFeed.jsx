@@ -1,29 +1,27 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Newspaper, MessageCircle, ExternalLink, Filter } from 'lucide-react';
+import { apiRequest } from '../api';
 
 export default function NewsXFeed() {
-  const [news, setNews] = useState([]);
-  const [tweets, setTweets] = useState([]);
-  const [analysis, setAnalysis] = useState(null);
   const [filter, setFilter] = useState('ALL');
-
-  useEffect(() => {
-    const refreshNews = () => Promise.all([
-      fetch('/api/news').then(res => res.json()),
-      fetch('/api/news/analysis').then(res => res.json()),
-      fetch('/api/tweets').then(res => res.json())
-    ])
-      .then(([newsData, analysisData, tweetsData]) => {
-        setNews(newsData);
-        setAnalysis(analysisData);
-        setTweets(tweetsData);
-      })
-      .catch(err => console.error("Error fetching news:", err));
-
-    refreshNews();
-    const refreshInterval = window.setInterval(refreshNews, 5 * 60 * 1000);
-    return () => window.clearInterval(refreshInterval);
-  }, []);
+  const feedQuery = useQuery({
+    queryKey: ['news-feed'],
+    queryFn: async () => {
+      const [news, analysis, tweets, socialAnalysis] = await Promise.all([
+        apiRequest('/api/news'),
+        apiRequest('/api/news/analysis'),
+        apiRequest('/api/tweets'),
+        apiRequest('/api/social/analysis')
+      ]);
+      return { news, analysis, tweets, socialAnalysis };
+    },
+    refetchInterval: 5 * 60 * 1000
+  });
+  const news = feedQuery.data?.news || [];
+  const tweets = feedQuery.data?.tweets || [];
+  const analysis = feedQuery.data?.analysis;
+  const socialAnalysis = feedQuery.data?.socialAnalysis;
 
   const filteredNews = filter === 'ALL' ? news : news.filter(n => n.sentiment === filter);
   const filteredTweets = filter === 'ALL' ? tweets : tweets.filter(t => t.sentiment === filter);
@@ -73,6 +71,13 @@ export default function NewsXFeed() {
           ))}
         </div>
       </div>
+
+      {feedQuery.error && (
+        <div role="alert" className="rounded-xl border border-red-500/20 bg-red-500/[0.07] px-4 py-3 text-sm text-red-300">
+          Could not refresh news and social feeds: {feedQuery.error.message}
+        </div>
+      )}
+      {feedQuery.isLoading && <div className="text-sm text-[#8d95a5]">Loading news and social feeds…</div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="space-y-4">
@@ -129,10 +134,21 @@ export default function NewsXFeed() {
         </div>
 
         <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
           <h3 className="text-md font-bold text-white flex items-center gap-2">
             <MessageCircle className="w-5 h-5 text-[#f0b90b]" />
-            Social Feed
+            X Social Feed
           </h3>
+          {socialAnalysis && (
+            <span className="text-[10px] text-[#8d95a5]">
+              {socialAnalysis.status === 'live'
+                ? `${socialAnalysis.tweetsAnalyzed} recent posts · ${socialAnalysis.sentiment}`
+                : socialAnalysis.status === 'error'
+                  ? 'X API request failed'
+                  : 'X API not configured'}
+            </span>
+          )}
+          </div>
           <div className="space-y-4">
             {filteredTweets.map((tweet) => (
               <div key={tweet.id} className="bg-[#181a20] border border-[#2b313a] rounded-xl p-5 shadow-lg space-y-3">
@@ -147,7 +163,11 @@ export default function NewsXFeed() {
                     {tweet.sentiment}
                   </span>
                 </div>
-                <p className="text-sm text-gray-300 leading-relaxed">"{tweet.content}"</p>
+                <p className="text-sm text-gray-300 leading-relaxed">
+                  <a href={tweet.url} target="_blank" rel="noreferrer" className="hover:text-[#f5c451]">
+                    "{tweet.content}"
+                  </a>
+                </p>
                 <div className="bg-[#0b0e11] p-3 rounded-lg border border-[#2b313a] text-xs text-gray-400">
                   <span className="text-[#f0b90b] font-semibold">Potential BTC Impact:</span> {tweet.impact}
                 </div>
@@ -155,7 +175,9 @@ export default function NewsXFeed() {
             ))}
             {!filteredTweets.length && (
               <div className="rounded-xl border border-white/[0.07] bg-[rgba(20,23,29,0.92)] p-5 text-sm text-[#8d95a5]">
-                X/Twitter data is not connected. Social sentiment is excluded from trade signals.
+                {socialAnalysis?.status === 'error'
+                  ? 'X could not return posts. Check that the bearer token has recent-search API access.'
+                  : 'X API is not configured. Run the backend X setup script to connect. Social sentiment is excluded from signals until at least 10 posts are available.'}
               </div>
             )}
           </div>

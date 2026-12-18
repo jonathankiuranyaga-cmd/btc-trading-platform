@@ -1,9 +1,17 @@
 import React from 'react';
 import { TrendingUp, TrendingDown, DollarSign, Activity, Zap, ShieldAlert } from 'lucide-react';
 
-export default function MarketOverview({ ticker, signal, marketDataStatus }) {
+export default function MarketOverview({ ticker, signal, marketDataStatus, loading, error }) {
   if (!ticker || !signal) {
-    return <div className="p-6 text-center text-gray-400">Loading Market Data...</div>;
+    if (loading) {
+      return <div className="p-6 text-center text-gray-400">Loading market data…</div>;
+    }
+
+    return (
+      <div role={error ? 'alert' : undefined} className="rounded-xl border border-white/[0.07] bg-[rgba(20,23,29,0.92)] p-6 text-center text-sm text-[#a7adba]">
+        {error ? `Market overview is unavailable: ${error}` : 'Market overview data is unavailable.'}
+      </div>
+    );
   }
 
   const isPositive = ticker.priceChangePercent >= 0;
@@ -27,7 +35,7 @@ export default function MarketOverview({ ticker, signal, marketDataStatus }) {
       <div className="flex items-end justify-between">
         <div>
           <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.18em] text-[#777f8d]">Market command</div>
-          <h2 className="text-xl font-extrabold tracking-tight text-white md:text-2xl">Bitcoin overview</h2>
+          <h2 className="text-xl font-extrabold tracking-tight text-white md:text-2xl">{ticker.symbol.replace('USDT', '')} overview</h2>
         </div>
         <div className="hidden items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2 text-[11px] text-[#8d95a5] sm:flex">
           <span className={`h-1.5 w-1.5 rounded-full ${dataStatusColor}`}></span>
@@ -38,7 +46,7 @@ export default function MarketOverview({ ticker, signal, marketDataStatus }) {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-white/[0.07] bg-[rgba(20,23,29,0.92)] p-5 shadow-[0_16px_50px_rgba(0,0,0,0.16)]">
           <div className="flex items-center justify-between text-gray-400 text-sm mb-2">
-            <span>BTC / USDT Price</span>
+            <span>{ticker.symbol.replace('USDT', '')} / USDT Price</span>
             <DollarSign className="w-4 h-4 text-[#f0b90b]" />
           </div>
           <div className="text-2xl font-bold font-mono text-white">

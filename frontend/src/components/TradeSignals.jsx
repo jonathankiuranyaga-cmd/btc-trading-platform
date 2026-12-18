@@ -1,8 +1,15 @@
 import React from 'react';
 import { ShieldCheck, AlertTriangle, CheckCircle2, XCircle } from 'lucide-react';
 
-export default function TradeSignals({ signal }) {
-  if (!signal) return <div className="p-6 text-center text-gray-400">Loading Signal Data...</div>;
+export default function TradeSignals({ signal, loading, error }) {
+  if (!signal) {
+    if (loading) return <div className="p-6 text-center text-gray-400">Loading signal data…</div>;
+    return (
+      <div role={error ? 'alert' : undefined} className="rounded-xl border border-white/[0.07] bg-[rgba(20,23,29,0.92)] p-6 text-center text-sm text-[#a7adba]">
+        {error ? `Signal data is unavailable: ${error}` : 'Signal data is unavailable.'}
+      </div>
+    );
+  }
 
   const news = signal.newsAnalysis;
   const directionStyle = signal.direction === 'LONG'

@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { CalendarDays, RefreshCw, ShieldCheck } from 'lucide-react';
+import { apiRequest } from '../api';
 
 function todayUtc() {
   return new Date().toISOString().slice(0, 10);
@@ -42,41 +44,14 @@ function Stat({ label, value, tone = 'text-white', detail }) {
 
 export default function PaperTradeJournal() {
   const [day, setDay] = useState(todayUtc);
-  const [report, setReport] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    let active = true;
-    const loadReport = () => {
-      fetch(`/api/trades/daily?day=${encodeURIComponent(day)}`)
-        .then(response => {
-          if (!response.ok) throw new Error(`Journal request failed (${response.status})`);
-          return response.json();
-        })
-        .then(data => {
-          if (!active) return;
-          setReport(data);
-          setError(null);
-          setLoading(false);
-        })
-        .catch(loadError => {
-          console.error('Error loading paper trade journal:', loadError);
-          if (active) {
-            setError(loadError.message);
-            setLoading(false);
-          }
-        });
-    };
-
-    setLoading(true);
-    loadReport();
-    const refreshInterval = window.setInterval(loadReport, 30 * 1000);
-    return () => {
-      active = false;
-      window.clearInterval(refreshInterval);
-    };
-  }, [day]);
+  const reportQuery = useQuery({
+    queryKey: ['paper-trades', day],
+    queryFn: () => apiRequest(`/api/trades/daily?day=${encodeURIComponent(day)}`),
+    refetchInterval: 30 * 1000
+  });
+  const report = reportQuery.data;
+  const loading = reportQuery.isLoading;
+  const error = reportQuery.error?.message;
 
   const summary = report?.summary;
   const trades = report?.trades || [];

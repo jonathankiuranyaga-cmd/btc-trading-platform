@@ -1,6 +1,7 @@
 from app.services.binance_service import binance_service
 from app.services.ta_service import ta_service
 from app.services.news_service import news_service
+from app.services.x_service import x_service
 
 
 class AISignalService:
@@ -32,6 +33,7 @@ class AISignalService:
         ta_15m = ta_service.analyze_market_structure(candles_15m)
         ta_3m = ta_service.analyze_market_structure(candles_3m)
         news = news_service.get_analysis()
+        social = x_service.get_analysis()
 
         bias_4h = ta_4h["bias"]
         bias_15m = ta_15m["bias"]
@@ -44,12 +46,18 @@ class AISignalService:
 
         news_available = news["status"] == "live" and news["articlesAnalyzed"] >= 3
         news_score = news["score"] if news_available else 0
+        social_bias = self._news_bias(social["sentiment"])
+        social_available = (
+            social["status"] == "live"
+            and social["tweetsAnalyzed"] >= social["minimumPostsForSignal"]
+        )
+        social_score = social["score"] if social_available else 0
         technical_score = (
             2.5 * self._vote(bias_4h)
             + 1.5 * self._vote(bias_15m)
             + 0.75 * self._vote(bias_3m)
         )
-        combined_score = technical_score + news_score / 100 * 1.25
+        combined_score = technical_score + news_score / 100 * 1.25 + social_score / 100 * 0.5
         news_bias = self._news_bias(news["sentiment"])
 
         news_conflicts = (
@@ -57,7 +65,12 @@ class AISignalService:
             and abs(news_score) >= 40
             and news_bias != bias_4h
         )
-        direction = bias_4h if timeframe_aligned and not news_conflicts else "WAIT"
+        social_conflicts = (
+            social_available
+            and abs(social_score) >= 60
+            and social_bias != bias_4h
+        )
+        direction = bias_4h if timeframe_aligned and not news_conflicts and not social_conflicts else "WAIT"
         if direction != "WAIT" and self._vote(direction) != (1 if combined_score > 0 else -1):
             direction = "WAIT"
 
@@ -73,6 +86,10 @@ class AISignalService:
                 confidence_score -= round(abs(news_score) * 0.15)
         else:
             confidence_score = min(confidence_score, 55)
+        if social_available and direction != "WAIT" and social_bias == direction:
+            confidence_score += round(abs(social_score) * 0.06)
+        elif social_conflicts:
+            confidence_score -= round(abs(social_score) * 0.08)
         confidence_score = max(35, min(85, confidence_score))
 
         if direction == "WAIT":
@@ -121,9 +138,24 @@ class AISignalService:
                 "Fresh live-news sentiment is unavailable or has fewer than 3 recent headlines; "
                 "confidence is capped and no news vote is applied."
             )
+        if social_available:
+            supporting_reasons.append(
+                f"X sentiment is {social['sentiment'].lower()} "
+                f"(score {social_score:+d}/100 across {social['tweetsAnalyzed']} recent posts; "
+                "keyword estimate, not fact-checked)."
+            )
+        else:
+            supporting_reasons.append(
+                f"X sentiment is not used; {social['tweetsAnalyzed']} recent posts are available "
+                f"and at least {social['minimumPostsForSignal']} are required."
+            )
         if news_conflicts:
             supporting_reasons.append(
                 "Strong news sentiment conflicts with the 4H technical direction; the signal is set to WAIT."
+            )
+        if social_conflicts:
+            supporting_reasons.append(
+                "Strong X sentiment conflicts with the 4H technical direction; the signal is set to WAIT."
             )
         if not timeframe_aligned:
             supporting_reasons.append(
@@ -174,7 +206,12 @@ class AISignalService:
                 "usedInSignal": news_available,
                 "contribution": round(news_score / 100 * 1.25, 2) if news_available else 0,
             },
-            "socialSentiment": "UNAVAILABLE",
+            "socialSentiment": social["sentiment"],
+            "socialAnalysis": {
+                **social,
+                "usedInSignal": social_available,
+                "contribution": round(social_score / 100 * 0.5, 2) if social_available else 0,
+            },
             "supportingReasons": supporting_reasons,
             "invalidationConditions": invalidation_conditions,
         }

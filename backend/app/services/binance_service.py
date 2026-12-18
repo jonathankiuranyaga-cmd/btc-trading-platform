@@ -6,6 +6,13 @@ import numpy as np
 from app.config import BINANCE_API_URL
 
 class BinanceService:
+    FALLBACK_PRICES = {
+        "BTCUSDT": 91250.0,
+        "ETHUSDT": 3400.0,
+        "SOLUSDT": 150.0,
+        "BNBUSDT": 600.0,
+    }
+
     def __init__(self):
         self.base_url = BINANCE_API_URL
         self._status_lock = threading.Lock()
@@ -97,14 +104,15 @@ class BinanceService:
         
         # Fallback realistic mock data if offline
         self._record_feed_status(("ticker", symbol), "fallback", error_message)
+        fallback_price = self.FALLBACK_PRICES.get(symbol, 100.0)
         return {
             "symbol": symbol,
-            "price": 91250.00,
+            "price": fallback_price,
             "priceChangePercent": 2.45,
-            "highPrice": 92100.00,
-            "lowPrice": 89400.00,
+            "highPrice": round(fallback_price * 1.0093, 2),
+            "lowPrice": round(fallback_price * 0.9797, 2),
             "volume": 45120.50,
-            "quoteVolume": 4116745650.0,
+            "quoteVolume": fallback_price * 45120.50,
             "timestamp": int(time.time() * 1000)
         }
 
@@ -140,14 +148,15 @@ class BinanceService:
         self._record_feed_status(("klines", symbol, interval), "fallback", error_message)
         now = int(time.time())
         interval_secs = 14400 if interval == "4h" else (900 if interval == "15m" else 180)
-        base_price = 91200.0
+        base_price = self.FALLBACK_PRICES.get(symbol, 100.0)
+        price_scale = base_price / self.FALLBACK_PRICES["BTCUSDT"]
         candles = []
         for i in range(limit):
             t = now - (limit - i) * interval_secs
-            op = base_price + np.sin(i * 0.2) * 500
-            cl = op + np.cos(i * 0.3) * 300
-            hi = max(op, cl) + abs(np.sin(i)) * 150
-            lo = min(op, cl) - abs(np.cos(i)) * 150
+            op = base_price + np.sin(i * 0.2) * 500 * price_scale
+            cl = op + np.cos(i * 0.3) * 300 * price_scale
+            hi = max(op, cl) + abs(np.sin(i)) * 150 * price_scale
+            lo = min(op, cl) - abs(np.cos(i)) * 150 * price_scale
             candles.append({
                 "time": t,
                 "open": round(op, 2),

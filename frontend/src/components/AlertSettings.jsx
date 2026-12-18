@@ -1,58 +1,28 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCircle2, Send, ShieldCheck } from 'lucide-react';
+import { apiRequest } from '../api';
 
 export default function AlertSettings() {
-  const [telegramStatus, setTelegramStatus] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
   const [message, setMessage] = useState(null);
+  const queryClient = useQueryClient();
+  const statusQuery = useQuery({
+    queryKey: ['telegram-status'],
+    queryFn: () => apiRequest('/api/telegram/status'),
+    refetchInterval: 30 * 1000
+  });
+  const testMutation = useMutation({
+    mutationFn: () => apiRequest('/api/telegram/test', { method: 'POST' }),
+    onSuccess: result => setMessage({ type: 'success', text: result.message }),
+    onError: error => setMessage({ type: 'error', text: error.message }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['telegram-status'] })
+  });
+  const telegramStatus = statusQuery.data;
+  const loading = statusQuery.isLoading;
 
-  useEffect(() => {
-    let active = true;
-    const refreshStatus = () => {
-      fetch('/api/telegram/status')
-        .then(response => {
-          if (!response.ok) throw new Error(`Telegram status request failed (${response.status})`);
-          return response.json();
-        })
-        .then(status => {
-          if (active) {
-            setTelegramStatus(status);
-            setLoading(false);
-            setMessage(null);
-          }
-        })
-        .catch(error => {
-          console.error('Error loading Telegram status:', error);
-          if (active) {
-            setMessage({ type: 'error', text: error.message });
-            setLoading(false);
-          }
-        });
-    };
-
-    refreshStatus();
-    const interval = window.setInterval(refreshStatus, 30 * 1000);
-    return () => {
-      active = false;
-      window.clearInterval(interval);
-    };
-  }, []);
-
-  const sendTestMessage = async () => {
-    setSending(true);
+  const sendTestMessage = () => {
     setMessage(null);
-    try {
-      const response = await fetch('/api/telegram/test', { method: 'POST' });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.detail || `Telegram test failed (${response.status})`);
-      setMessage({ type: 'success', text: result.message });
-    } catch (error) {
-      console.error('Telegram test message failed:', error);
-      setMessage({ type: 'error', text: error.message });
-    } finally {
-      setSending(false);
-    }
+    testMutation.mutate();
   };
 
   const configured = telegramStatus?.configured === true;
@@ -79,7 +49,7 @@ export default function AlertSettings() {
           <div>
             <h3 className="text-sm font-bold text-white">Connection status</h3>
             <p className="mt-1 text-xs text-[#8d95a5]">
-              {loading ? 'Checking backend configuration…' : configured ? 'Bot credentials are configured on the backend.' : 'Telegram is not configured yet.'}
+              {loading ? 'Checking backend configuration…' : statusQuery.error ? `Could not load configuration: ${statusQuery.error.message}` : configured ? 'Bot credentials are configured on the backend.' : 'Telegram is not configured yet.'}
             </p>
           </div>
           <span className={`rounded-lg border px-3 py-2 text-[10px] font-extrabold uppercase ${
@@ -125,11 +95,11 @@ export default function AlertSettings() {
         <button
           type="button"
           onClick={sendTestMessage}
-          disabled={!configured || loading || sending}
+          disabled={!configured || loading || testMutation.isPending}
           className="flex items-center gap-2 rounded-xl bg-[#f5c451] px-4 py-2.5 text-xs font-extrabold text-[#17140d] transition hover:bg-[#f5c451]/90 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {sending ? <Bell className="h-4 w-4 animate-pulse" /> : <Send className="h-4 w-4" />}
-          {sending ? 'Sending test…' : 'Send test message'}
+          {testMutation.isPending ? <Bell className="h-4 w-4 animate-pulse" /> : <Send className="h-4 w-4" />}
+          {testMutation.isPending ? 'Sending test…' : 'Send test message'}
         </button>
       </section>
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, CheckCircle2, CircleHelp } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleHelp, RefreshCw } from 'lucide-react';
 
 const statusStyles = {
   live: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-400',
@@ -43,7 +43,7 @@ function FeedCard({ label, feed }) {
   );
 }
 
-export default function DataQualityPanel({ status, error }) {
+export default function DataQualityPanel({ status, error, lastUpdatedAt, isRefreshing, onRefresh }) {
   const feeds = [
     { label: 'Price ticker', feed: status?.ticker },
     ...Object.entries(status?.candles || {}).map(([interval, feed]) => ({
@@ -62,20 +62,34 @@ export default function DataQualityPanel({ status, error }) {
           <p className="mt-1 text-[10px] text-[#777f8d]">
             Status checked {status?.checkedAt ? getAgeLabel(status.checkedAt) : 'pending'}
           </p>
+          <p className="mt-1 text-[10px] text-[#777f8d]">
+            Price response {lastUpdatedAt ? `received ${getAgeLabel(lastUpdatedAt)}` : 'not received yet'}
+          </p>
         </div>
-        {error ? (
-          <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/[0.07] px-3 py-2 text-[10px] font-semibold text-red-300">
-            Unable to read market data status: {error}
-          </p>
-        ) : hasFallback ? (
-          <p className="rounded-lg border border-red-500/20 bg-red-500/[0.07] px-3 py-2 text-[10px] font-semibold text-red-300">
-            Fallback data active — do not treat it as a live market signal.
-          </p>
-        ) : hasStale ? (
-          <p className="rounded-lg border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-[10px] font-semibold text-amber-300">
-            One or more market feeds are stale.
-          </p>
-        ) : null}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => void onRefresh()}
+            disabled={isRefreshing}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-[10px] font-bold text-white transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            {isRefreshing ? 'Refreshing…' : 'Refresh market'}
+          </button>
+          {error ? (
+            <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/[0.07] px-3 py-2 text-[10px] font-semibold text-red-300">
+              Unable to read market data status: {error}
+            </p>
+          ) : hasFallback ? (
+            <p className="rounded-lg border border-red-500/20 bg-red-500/[0.07] px-3 py-2 text-[10px] font-semibold text-red-300">
+              Fallback data active — do not treat it as a live market signal.
+            </p>
+          ) : hasStale ? (
+            <p className="rounded-lg border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-[10px] font-semibold text-amber-300">
+              One or more market feeds are stale.
+            </p>
+          ) : null}
+        </div>
       </div>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {feeds.map(({ label, feed }) => <FeedCard key={label} label={label} feed={feed} />)}

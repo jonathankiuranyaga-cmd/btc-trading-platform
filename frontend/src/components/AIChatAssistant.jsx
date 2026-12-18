@@ -1,40 +1,64 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import { MessageSquare, Send, Bot, User } from 'lucide-react';
+import { apiRequest } from '../api';
 
-export default function AIChatAssistant() {
-  const [messages, setMessages] = useState([
-    {
-      sender: 'bot',
-      text: 'Hello! I am your AI Trading Intelligence Assistant. Ask me anything about Bitcoin market direction, 4H trend, whale activity, 15M setups, or risk rules.'
-    }
-  ]);
+const welcomeMessage = {
+  sender: 'bot',
+  text: 'Hello! I am your AI Trading Intelligence Assistant. Ask about market direction, timeframe trends, setups, or risk rules.'
+};
+
+function readConversations() {
+  try {
+    return JSON.parse(window.localStorage.getItem('aiChatConversations') || '{}');
+  } catch (error) {
+    console.warn('Could not restore saved AI chat history:', error);
+    return {};
+  }
+}
+
+export default function AIChatAssistant({ symbol }) {
+  const [conversations, setConversations] = useState(readConversations);
   const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(false);
+  const messages = conversations[symbol] || [welcomeMessage];
+  const chatMutation = useMutation({
+    mutationFn: ({ message, pair }) => apiRequest('/api/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, symbol: pair })
+    }),
+    onSuccess: (data, variables) => {
+      setConversations(previous => ({
+        ...previous,
+        [variables.pair]: [...(previous[variables.pair] || [welcomeMessage]), { sender: 'bot', text: data.response }]
+      }));
+    },
+    onError: (error, variables) => {
+      setConversations(previous => ({
+        ...previous,
+        [variables.pair]: [
+          ...(previous[variables.pair] || [welcomeMessage]),
+          { sender: 'bot', text: `Could not get an assistant response: ${error.message}` }
+        ]
+      }));
+    }
+  });
+
+  useEffect(() => {
+    window.localStorage.setItem('aiChatConversations', JSON.stringify(conversations));
+  }, [conversations]);
 
   const sendMessage = (e) => {
     e.preventDefault();
-    if (!input.trim() || loading) return;
+    if (!input.trim() || chatMutation.isPending) return;
 
     const userMsg = input;
     setInput('');
-    setMessages(prev => [...prev, { sender: 'user', text: userMsg }]);
-    setLoading(true);
-
-    fetch('/api/ai/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: userMsg })
-    })
-      .then(res => res.json())
-      .then(data => {
-        setMessages(prev => [...prev, { sender: 'bot', text: data.response }]);
-        setLoading(false);
-      })
-      .catch(err => {
-        console.error("Chat error:", err);
-        setMessages(prev => [...prev, { sender: 'bot', text: 'Error communicating with AI Assistant.' }]);
-        setLoading(false);
-      });
+    setConversations(previous => ({
+      ...previous,
+      [symbol]: [...(previous[symbol] || [welcomeMessage]), { sender: 'user', text: userMsg }]
+    }));
+    chatMutation.mutate({ message: userMsg, pair: symbol });
   };
 
   return (
@@ -44,7 +68,9 @@ export default function AIChatAssistant() {
           <MessageSquare className="w-5 h-5 text-[#f0b90b]" />
           AI Trading Assistant & Research Terminal
         </h2>
-        <p className="text-xs text-gray-400 mt-1">Interactive reasoning engine grounded in live Binance market data, multi-timeframe TA, and news feeds.</p>
+        <p className="text-xs text-gray-400 mt-1">
+          {symbol} analysis grounded in live market data, multi-timeframe analysis, and available news context. OpenAI is used when configured; otherwise replies use a local rule-based fallback.
+        </p>
       </div>
 
       <div className="bg-[#181a20] border border-[#2b313a] rounded-xl shadow-lg flex flex-col h-[550px]">
@@ -63,7 +89,7 @@ export default function AIChatAssistant() {
               </div>
             );
           })}
-          {loading && (
+          {chatMutation.isPending && (
             <div className="flex items-center space-x-3">
               <div className="w-8 h-8 rounded-lg bg-[#f0b90b] text-[#181a20] flex items-center justify-center animate-pulse">
                 <Bot className="w-5 h-5" />
@@ -81,11 +107,12 @@ export default function AIChatAssistant() {
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask e.g. What is Bitcoin doing right now? Why is BTC moving? What is the 4H trend?"
+            placeholder={`Ask about ${symbol}, its trend, setup, or risk levels`}
             className="flex-1 bg-[#0b0e11] border border-[#2b313a] rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-[#f0b90b]"
           />
           <button
             type="submit"
+            disabled={chatMutation.isPending || !input.trim()}
             className="bg-[#f0b90b] text-[#181a20] p-3 rounded-xl hover:bg-[#f0b90b]/90 transition-all font-bold flex items-center justify-center"
           >
             <Send className="w-5 h-5" />

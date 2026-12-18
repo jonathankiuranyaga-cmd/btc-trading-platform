@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Navbar from './components/Navbar';
 import MarketOverview from './components/MarketOverview';
 import ChartSection from './components/ChartSection';
@@ -10,67 +11,51 @@ import AlertSettings from './components/AlertSettings';
 import AIChatAssistant from './components/AIChatAssistant';
 import DataQualityPanel from './components/DataQualityPanel';
 import PaperTradeJournal from './components/PaperTradeJournal';
+import { apiRequest } from './api';
+import { getInitialSymbol } from './marketSymbols';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('overview');
-  const [ticker, setTicker] = useState(null);
-  const [signal, setSignal] = useState(null);
-  const [marketDataStatus, setMarketDataStatus] = useState(null);
-  const [marketDataStatusError, setMarketDataStatusError] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [symbol, setSymbol] = useState(getInitialSymbol);
+  const queryClient = useQueryClient();
+  const tickerQuery = useQuery({
+    queryKey: ['ticker', symbol],
+    queryFn: () => apiRequest(`/api/market/ticker?symbol=${symbol}`),
+    refetchInterval: 15 * 1000
+  });
+  const signalQuery = useQuery({
+    queryKey: ['signal', symbol],
+    queryFn: () => apiRequest(`/api/signals/latest?symbol=${symbol}`),
+    refetchInterval: 60 * 1000
+  });
+  const statusQuery = useQuery({
+    queryKey: ['market-status', symbol],
+    queryFn: () => apiRequest(`/api/market/status?symbol=${symbol}`),
+    refetchInterval: 30 * 1000
+  });
+  const ticker = tickerQuery.data;
+  const signal = signalQuery.data;
+  const marketDataStatus = statusQuery.data;
+  const marketDataStatusError = statusQuery.error?.message || null;
+  const loading = tickerQuery.isLoading || signalQuery.isLoading;
+  const isRefreshing = tickerQuery.isFetching || signalQuery.isFetching || statusQuery.isFetching;
+  const refreshMarketData = async () => {
+    await Promise.all([
+      tickerQuery.refetch(),
+      signalQuery.refetch(),
+      queryClient.invalidateQueries({ queryKey: ['candles', symbol] })
+    ]);
+    await statusQuery.refetch();
+  };
+  const refreshErrors = [
+    { label: 'Ticker', query: tickerQuery },
+    { label: 'Signal', query: signalQuery }
+  ].filter(({ query }) => query.error);
 
-  useEffect(() => {
-    const refreshData = () => {
-      Promise.all([
-        fetch('/api/market/ticker?symbol=BTCUSDT').then(res => res.json()),
-        fetch('/api/signals/latest?symbol=BTCUSDT').then(res => res.json())
-      ])
-        .then(([tickerData, signalData]) => {
-          setTicker(tickerData);
-          setSignal(signalData);
-          setLoading(false);
-        })
-        .catch(err => {
-          console.error("Error loading application data:", err);
-          setLoading(false);
-        });
-    };
-
-    refreshData();
-    const refreshInterval = window.setInterval(refreshData, 5 * 60 * 1000);
-    return () => window.clearInterval(refreshInterval);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    const refreshStatus = () => {
-      fetch('/api/market/status?symbol=BTCUSDT')
-        .then(response => {
-          if (!response.ok) throw new Error(`Market status request failed (${response.status})`);
-          return response.json();
-        })
-        .then(status => {
-          if (active) {
-            setMarketDataStatus(status);
-            setMarketDataStatusError(null);
-          }
-        })
-        .catch(error => {
-          console.error('Error loading market data status:', error);
-          if (active) {
-            setMarketDataStatus(null);
-            setMarketDataStatusError(error.message);
-          }
-        });
-    };
-
-    refreshStatus();
-    const statusInterval = window.setInterval(refreshStatus, 30 * 1000);
-    return () => {
-      active = false;
-      window.clearInterval(statusInterval);
-    };
-  }, []);
+  const changeSymbol = nextSymbol => {
+    window.localStorage.setItem('selectedSymbol', nextSymbol);
+    setSymbol(nextSymbol);
+  };
 
   if (loading) {
     return (
@@ -81,7 +66,7 @@ export default function App() {
             <div className="absolute inset-2 rounded-full border-2 border-[#f5c451] border-t-transparent animate-spin"></div>
           </div>
           <div>
-            <div className="text-lg font-bold tracking-tight">Initializing BTC Intelligence</div>
+            <div className="text-lg font-bold tracking-tight">Initializing Market Intelligence</div>
             <div className="mt-1 text-xs text-[#8d95a5]">Connecting market and analysis feeds</div>
           </div>
         </div>
@@ -91,20 +76,50 @@ export default function App() {
 
   return (
     <div className="min-h-screen text-[#eaecef] flex flex-col">
-      <Navbar activeTab={activeTab} setActiveTab={setActiveTab} marketDataStatus={marketDataStatus} />
+      <Navbar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        marketDataStatus={marketDataStatus}
+        symbol={symbol}
+        setSymbol={changeSymbol}
+      />
 
       <main className="flex-1 w-full px-4 py-5 md:px-6 md:py-6 lg:px-8">
         <div className="mx-auto max-w-[1500px]">
-        <DataQualityPanel status={marketDataStatus} error={marketDataStatusError} />
-        {activeTab === 'overview' && <MarketOverview ticker={ticker} signal={signal} marketDataStatus={marketDataStatus} />}
-        {activeTab === 'charts' && <ChartSection signal={signal} marketDataStatus={marketDataStatus} />}
-        {activeTab === 'signals' && <TradeSignals signal={signal} />}
+        {refreshErrors.length > 0 && (
+          <div role="alert" className="mb-4 space-y-1 rounded-xl border border-red-500/20 bg-red-500/[0.07] px-4 py-3 text-sm text-red-300">
+            {refreshErrors.map(({ label, query }) => (
+              <p key={label}>
+                {query.data ? `${label} refresh failed; showing the last successful data.` : `Could not load ${label.toLowerCase()} data.`}
+                {' '}{query.error.message}
+              </p>
+            ))}
+          </div>
+        )}
+        <DataQualityPanel
+          status={marketDataStatus}
+          error={marketDataStatusError}
+          lastUpdatedAt={ticker?.timestamp}
+          isRefreshing={isRefreshing}
+          onRefresh={refreshMarketData}
+        />
+        {activeTab === 'overview' && (
+          <MarketOverview
+            ticker={ticker}
+            signal={signal}
+            marketDataStatus={marketDataStatus}
+            loading={tickerQuery.isLoading || signalQuery.isLoading}
+            error={refreshErrors.map(({ label, query }) => `${label}: ${query.error.message}`).join(' ')}
+          />
+        )}
+        {activeTab === 'charts' && <ChartSection symbol={symbol} signal={signal} marketDataStatus={marketDataStatus} />}
+        {activeTab === 'signals' && <TradeSignals signal={signal} loading={signalQuery.isLoading} error={signalQuery.error?.message} />}
         {activeTab === 'journal' && <PaperTradeJournal />}
         {activeTab === 'news' && <NewsXFeed />}
         {activeTab === 'risk' && <RiskCalculator currentPrice={ticker?.price} signal={signal} />}
-        {activeTab === 'backtest' && <BacktestView />}
+        {activeTab === 'backtest' && <BacktestView symbol={symbol} />}
         {activeTab === 'alerts' && <AlertSettings />}
-        {activeTab === 'chat' && <AIChatAssistant />}
+        {activeTab === 'chat' && <AIChatAssistant symbol={symbol} />}
         </div>
       </main>
     </div>

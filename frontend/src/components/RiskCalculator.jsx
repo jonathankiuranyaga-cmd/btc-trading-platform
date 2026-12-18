@@ -161,7 +161,7 @@ export default function RiskCalculator({ currentPrice, signal }) {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Summary label="Max loss at stop" value={isValid ? `-${money(riskAmount)}` : '--'} tone="text-red-400" icon={<TrendingDown className="h-4 w-4" />} />
-              <Summary label="Position size" value={isValid ? `${positionSize.toFixed(8)} BTC` : '--'} tone="text-[#f5c451]" />
+              <Summary label="Position size" value={isValid ? `${positionSize.toFixed(8)} ${signal?.symbol?.replace('USDT', '') || 'BTC'}` : '--'} tone="text-[#f5c451]" />
               <Summary label="Position value" value={isValid ? money(positionValue) : '--'} />
               <Summary label="Est. margin needed" value={isValid ? money(marginRequired) : '--'} />
             </div>

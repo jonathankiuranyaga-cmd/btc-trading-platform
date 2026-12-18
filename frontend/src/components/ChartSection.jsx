@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { BarChart2, RefreshCw } from 'lucide-react';
 import { createChart, CrosshairMode, LineStyle } from 'lightweight-charts';
+import { apiRequest } from '../api';
 
 function calculateMovingAverage(candles, period) {
   if (candles.length < period) return [];
@@ -64,13 +66,18 @@ function getEntryRange(signal) {
     : null;
 }
 
-export default function ChartSection({ signal, marketDataStatus }) {
+export default function ChartSection({ symbol, signal, marketDataStatus }) {
   const [timeframe, setTimeframe] = useState('4h');
-  const [candles, setCandles] = useState([]);
-  const [loading, setLoading] = useState(true);
   const chartContainerRef = useRef(null);
   const chartRef = useRef(null);
   const [hoverData, setHoverData] = useState(null);
+  const candlesQuery = useQuery({
+    queryKey: ['candles', symbol, timeframe],
+    queryFn: () => apiRequest(`/api/market/klines?symbol=${symbol}&interval=${timeframe}&limit=100`),
+    refetchInterval: 30 * 1000
+  });
+  const candles = candlesQuery.data || [];
+  const loading = candlesQuery.isLoading;
   const isActionable = signal?.direction === 'LONG' || signal?.direction === 'SHORT';
   const entryRange = useMemo(() => isActionable ? getEntryRange(signal) : null, [isActionable, signal]);
   const entryPrice = entryRange ? (entryRange.low + entryRange.high) / 2 : null;
@@ -83,20 +90,6 @@ export default function ChartSection({ signal, marketDataStatus }) {
       { price: Number(signal.takeProfit3), title: 'TP 3', color: '#38bda5', lineWidth: 1, lineStyle: LineStyle.Dashed }
     ].filter(level => Number.isFinite(level.price) && level.price > 0)
     : [], [entryPrice, isActionable, signal]);
-
-  useEffect(() => {
-    setLoading(true);
-    fetch(`/api/market/klines?symbol=BTCUSDT&interval=${timeframe}&limit=100`)
-      .then(response => response.json())
-      .then(data => {
-        setCandles(data);
-        setLoading(false);
-      })
-      .catch(error => {
-        console.error('Error fetching candles:', error);
-        setLoading(false);
-      });
-  }, [timeframe]);
 
   const latest = candles[candles.length - 1];
   const rangeHigh = candles.length ? Math.max(...candles.map(candle => candle.high)) : 0;
@@ -328,11 +321,17 @@ export default function ChartSection({ signal, marketDataStatus }) {
         <Metric label="Bullish candles" value={candles.length ? `${positiveCount} / ${candles.length}` : '--'} accent="text-emerald-400" />
       </div>
 
+      {candlesQuery.error && candles.length > 0 && (
+        <div role="alert" className="rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3 text-sm text-amber-200">
+          Could not refresh candle data; showing the last successful data. {candlesQuery.error.message}
+        </div>
+      )}
+
       <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[rgba(20,23,29,0.92)] shadow-[0_16px_50px_rgba(0,0,0,0.16)]">
         <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-4">
           <div className="flex items-center gap-2">
             <BarChart2 className="h-4 w-4 text-[#f5c451]" />
-            <span className="text-xs font-bold uppercase tracking-[0.12em] text-white">{timeframe} market data</span>
+            <span className="text-xs font-bold uppercase tracking-[0.12em] text-white">{symbol} · {timeframe} market data</span>
           </div>
           <span className="flex flex-wrap items-center gap-3 text-[10px] font-bold text-[#777f8d]">
             <span className="flex items-center gap-1.5 text-[#f5c451]">
@@ -355,6 +354,8 @@ export default function ChartSection({ signal, marketDataStatus }) {
             <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
             Loading candles
           </div>
+        ) : candlesQuery.error && candles.length === 0 ? (
+          <div role="alert" className="p-8 text-center text-sm text-red-300">Could not load candle data: {candlesQuery.error.message}</div>
         ) : (
           <div className="grid gap-3 p-3 xl:grid-cols-[minmax(0,1fr)_230px]">
             <div className="relative min-w-0">
@@ -403,7 +404,7 @@ export default function ChartSection({ signal, marketDataStatus }) {
               </div>
               <div ref={chartContainerRef} className="h-[520px] w-full" />
             </div>
-            <VolumeProfile bins={volumeProfile} pointOfControl={pointOfControl} candleCount={candles.length} />
+            <VolumeProfile bins={volumeProfile} pointOfControl={pointOfControl} candleCount={candles.length} symbol={symbol} />
           </div>
         )}
       </div>
@@ -411,7 +412,7 @@ export default function ChartSection({ signal, marketDataStatus }) {
   );
 }
 
-function VolumeProfile({ bins, pointOfControl, candleCount }) {
+function VolumeProfile({ bins, pointOfControl, candleCount, symbol }) {
   const maxVolume = bins.reduce((largest, bin) => Math.max(largest, bin.volume), 0);
 
   return (
@@ -419,7 +420,7 @@ function VolumeProfile({ bins, pointOfControl, candleCount }) {
       <div className="mb-3 flex items-start justify-between gap-2">
         <div>
           <h3 className="text-[10px] font-bold uppercase tracking-[0.12em] text-white">Volume profile</h3>
-          <p className="mt-1 text-[9px] text-[#777f8d]">Estimated BTC volume by price · {candleCount} candles</p>
+          <p className="mt-1 text-[9px] text-[#777f8d]">Estimated {symbol.replace('USDT', '')} volume by price · {candleCount} candles</p>
         </div>
         {pointOfControl && (
           <div className="text-right">
@@ -436,7 +437,7 @@ function VolumeProfile({ bins, pointOfControl, candleCount }) {
             <div
               key={`${bin.price}-${index}`}
               className="grid min-h-0 flex-1 grid-cols-[54px_1fr] items-center gap-2"
-              title={`$${bin.price.toLocaleString(undefined, { maximumFractionDigits: 2 })} · ${bin.volume.toLocaleString(undefined, { maximumFractionDigits: 2 })} BTC`}
+              title={`$${bin.price.toLocaleString(undefined, { maximumFractionDigits: 2 })} · ${bin.volume.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${symbol.replace('USDT', '')}`}
             >
               <span className={`truncate text-right font-mono text-[8px] ${isPointOfControl ? 'font-bold text-[#f5c451]' : 'text-[#777f8d]'}`}>
                 ${bin.price.toLocaleString(undefined, { maximumFractionDigits: 0 })}

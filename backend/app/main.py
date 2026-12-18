@@ -1,19 +1,21 @@
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 import time
 import logging
 import threading
+import requests
 from datetime import date, datetime, timezone
 from pathlib import Path
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.config import DEFAULT_SYMBOL
+from app.config import DEFAULT_SYMBOL, OPENAI_API_KEY, OPENAI_CHAT_MODEL
 from app.services.binance_service import binance_service
 from app.services.ta_service import ta_service
 from app.services.news_service import news_service
+from app.services.x_service import x_service
 from app.services.ai_signal_service import ai_signal_service
 from app.services.paper_trade_service import paper_trade_service
 from app.services.telegram_service import telegram_service
@@ -127,7 +129,11 @@ def get_news_analysis():
 
 @app.get("/api/tweets")
 def get_tweets():
-    return news_service.get_tweets()
+    return x_service.get_tweets()
+
+@app.get("/api/social/analysis")
+def get_social_analysis():
+    return x_service.get_analysis()
 
 @app.get("/api/signals/latest")
 def get_latest_signal(symbol: str = "BTCUSDT"):
@@ -177,6 +183,15 @@ def get_latest_signal(symbol: str = "BTCUSDT"):
                 "contribution": 0,
             },
             "socialSentiment": "UNAVAILABLE",
+            "socialAnalysis": {
+                "status": "unavailable",
+                "sentiment": "UNAVAILABLE",
+                "score": 0,
+                "tweetsAnalyzed": 0,
+                "minimumPostsForSignal": 10,
+                "usedInSignal": False,
+                "contribution": 0,
+            },
             "supportingReasons": [
                 "Live signal generation is temporarily unavailable.",
                 "Wait for market data and technical timeframes to recover.",
@@ -245,38 +260,124 @@ def calculate_risk(req: RiskCalcRequest):
     }
 
 class ChatRequest(BaseModel):
-    message: str
+    message: str = Field(min_length=1, max_length=2000)
+    symbol: Optional[str] = "BTCUSDT"
 
 @app.post("/api/ai/chat")
 def ai_chat(req: ChatRequest):
-    msg = req.message.lower()
-    ticker = binance_service.get_ticker("BTCUSDT")
-    signal = ai_signal_service.generate_signal("BTCUSDT")
-
-    response_text = f"Based on live market data, BTC is currently trading at ${ticker['price']:,.2f} with a 24h change of {ticker['priceChangePercent']}%."
+    symbol = req.symbol or "BTCUSDT"
+    msg = req.message
+    msg_lower = msg.lower()
     
-    if "doing" in msg or "now" in msg:
-        response_text = f"Bitcoin (BTC) is trading at ${ticker['price']:,.2f}. The 4H market structure is currently {signal['timeframeAnalysis']['fourHour']['trend']} with strong institutional spot inflows and positive momentum."
-    elif "trend" in msg or "4h" in msg:
-        response_text = f"The 4H timeframe dominant trend is {signal['timeframeAnalysis']['fourHour']['trend']}. Support is established at ${signal['timeframeAnalysis']['fourHour']['support']:,.2f} and resistance at ${signal['timeframeAnalysis']['fourHour']['resistance']:,.2f}."
-    elif "bullish" in msg or "bearish" in msg:
-        response_text = f"The AI bias is {signal['direction']} with a confidence score of {signal['confidenceScore']}%. {signal['supportingReasons'][0]}"
-    elif "whale" in msg or "order" in msg:
-        response_text = "On-chain and exchange order book metrics indicate substantial bid support near major psychological levels, with large institutional exchange outflows absorbing sell-side liquidity."
-    elif "15m" in msg or "setup" in msg:
-        response_text = f"The 15M trading setup indicates a {signal['timeframeAnalysis']['fifteenMin']['trend']} structure. Traders should wait for a pullback to support or confirmation of FVG fill before entry."
-    elif "3m" in msg or "entry" in msg:
-        response_text = f"On the 3M timeframe, look for micro BOS, rejection candles, and volume confirmation within the entry zone: {signal['entryZone']}."
-    elif "news" in msg:
-        response_text = "Key news today: Spot Bitcoin ETFs recorded $420M in net inflows, while the Federal Reserve maintained benchmark interest rates steady."
-    elif "avoid" in msg or "risk" in msg:
+    ticker = binance_service.get_ticker(symbol)
+    signal = ai_signal_service.generate_signal(symbol)
+
+    if OPENAI_API_KEY:
+        four_hour = signal["timeframeAnalysis"]["fourHour"]
+        fifteen_min = signal["timeframeAnalysis"]["fifteenMin"]
+        three_min = signal["timeframeAnalysis"]["threeMin"]
+        market_status = binance_service.get_market_data_status(symbol)
+        system_prompt = (
+            "You are a crypto market analysis assistant. Answer clearly using only the supplied context "
+            "and the user's question. Distinguish observed data from inference, never invent news, order-book, "
+            "on-chain, or whale activity, and do not present analysis as guaranteed financial advice. "
+            f"Current pair: {symbol}. "
+            f"Ticker price: ${ticker['price']:,.2f}; 24h change: {ticker['priceChangePercent']}%. "
+            f"Ticker feed status: {market_status['ticker']['status']}. "
+            f"4H structure: trend={four_hour['trend']}, bias={four_hour['bias']}, "
+            f"support={four_hour['support']}, resistance={four_hour['resistance']}. "
+            f"15M structure: trend={fifteen_min['trend']}, bias={fifteen_min['bias']}. "
+            f"3M structure: trend={three_min['trend']}, bias={three_min['bias']}. "
+            f"Signal: direction={signal['direction']}, classification={signal['classification']}, "
+            f"confidence={signal['confidenceScore']}%, entry zone={signal['entryZone']}, "
+            f"stop={signal['stopLoss']}, targets={signal['takeProfit1']}/{signal['takeProfit2']}/{signal['takeProfit3']}. "
+            f"News sentiment={signal['newsSentiment']}; news status={signal['newsAnalysis']['status']}. "
+            f"X sentiment={signal['socialSentiment']}; X status={signal['socialAnalysis']['status']}."
+        )
+        try:
+            response = requests.post(
+                "https://api.openai.com/v1/responses",
+                headers={
+                    "Authorization": f"Bearer {OPENAI_API_KEY}",
+                    "Content-Type": "application/json"
+                },
+                json={
+                    "model": OPENAI_CHAT_MODEL,
+                    "store": False,
+                    "input": [
+                        {"role": "developer", "content": system_prompt},
+                        {"role": "user", "content": msg}
+                    ],
+                    "max_output_tokens": 500
+                },
+                timeout=20
+            )
+        except requests.Timeout as error:
+            logger.warning("OpenAI chat request timed out for %s", symbol)
+            raise HTTPException(status_code=504, detail="AI assistant request timed out.") from error
+        except requests.RequestException as error:
+            logger.exception("OpenAI chat request failed for %s", symbol)
+            raise HTTPException(status_code=502, detail="AI assistant service is unavailable.") from error
+
+        if not response.ok:
+            logger.warning("OpenAI chat returned HTTP %s for %s", response.status_code, symbol)
+            raise HTTPException(status_code=502, detail="AI assistant service returned an error.")
+        try:
+            body = response.json()
+        except ValueError as error:
+            logger.exception("OpenAI chat returned invalid JSON for %s", symbol)
+            raise HTTPException(status_code=502, detail="AI assistant returned an invalid response.") from error
+
+        if not isinstance(body, dict):
+            logger.warning("OpenAI chat returned an invalid payload for %s", symbol)
+            raise HTTPException(status_code=502, detail="AI assistant returned an invalid response.")
+        output_text = next(
+            (
+                content.get("text")
+                for item in body.get("output", [])
+                if isinstance(item, dict) and item.get("type") == "message"
+                for content in item.get("content", [])
+                if isinstance(content, dict) and content.get("type") == "output_text"
+                and isinstance(content.get("text"), str)
+                and content["text"].strip()
+            ),
+            None
+        )
+        if not output_text:
+            logger.warning("OpenAI chat response contained no text for %s", symbol)
+            raise HTTPException(status_code=502, detail="AI assistant returned an empty response.")
+        return {
+            "userMessage": msg,
+            "response": output_text.strip(),
+            "provider": "openai",
+            "timestamp": int(time.time() * 1000)
+        }
+
+    # Fallback rule-based response
+    response_text = f"Based on live market data, {symbol} is currently trading at ${ticker['price']:,.2f} with a 24h change of {ticker['priceChangePercent']}%."
+    if "doing" in msg_lower or "now" in msg_lower:
+        response_text = f"{symbol} is trading at ${ticker['price']:,.2f}. The 4H market structure is {signal['timeframeAnalysis']['fourHour']['trend']}."
+    elif "trend" in msg_lower or "4h" in msg_lower:
+        response_text = f"The 4H timeframe dominant trend for {symbol} is {signal['timeframeAnalysis']['fourHour']['trend']}. Support is established at ${signal['timeframeAnalysis']['fourHour']['support']:,.2f} and resistance at ${signal['timeframeAnalysis']['fourHour']['resistance']:,.2f}."
+    elif "bullish" in msg_lower or "bearish" in msg_lower:
+        response_text = f"The AI bias for {symbol} is {signal['direction']} with a confidence score of {signal['confidenceScore']}%. {signal['supportingReasons'][0]}"
+    elif "whale" in msg_lower or "order" in msg_lower:
+        response_text = f"I do not have validated on-chain or whale-flow data. The current signal is {signal['direction']} ({signal['classification']}); use the chart and order-book feed to assess liquidity."
+    elif "15m" in msg_lower or "setup" in msg_lower:
+        response_text = f"The 15M trading setup for {symbol} indicates a {signal['timeframeAnalysis']['fifteenMin']['trend']} structure. Traders should wait for a pullback to support or confirmation before entry."
+    elif "3m" in msg_lower or "entry" in msg_lower:
+        response_text = f"On the 3M timeframe for {symbol}, look for micro BOS, rejection candles, and volume confirmation within entry zone: {signal['entryZone']}."
+    elif "news" in msg_lower:
+        response_text = f"Available news sentiment for {symbol} is {signal['newsSentiment']}. I do not have enough evidence here to attribute a specific market move to a headline."
+    elif "avoid" in msg_lower or "risk" in msg_lower:
         response_text = f"You should avoid trades if price breaks invalidation conditions: {signal['invalidationConditions'][0]}. Always adhere to 1% risk management."
     else:
-        response_text = f"AI Assistant Terminal active. BTC Price: ${ticker['price']:,.2f}. Current Signal: {signal['direction']} ({signal['classification']}). Ask me about 4H trend, 15M setup, whales, news, or risk rules."
+        response_text = f"Rule-based assistant for {symbol} (OpenAI is not configured). Price: ${ticker['price']:,.2f}; signal: {signal['direction']} ({signal['classification']}). Ask about the 4H trend, current signal, or risk levels."
 
     return {
         "userMessage": req.message,
         "response": response_text,
+        "provider": "local_fallback",
         "timestamp": int(time.time() * 1000)
     }
 

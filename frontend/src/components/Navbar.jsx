@@ -1,7 +1,8 @@
 import React from 'react';
 import { Shield, Activity, Radio, Cpu, BarChart2, Newspaper, Calculator, MessageSquare, Bell, History } from 'lucide-react';
+import { SUPPORTED_SYMBOLS } from '../marketSymbols';
 
-export default function Navbar({ activeTab, setActiveTab, marketDataStatus }) {
+export default function Navbar({ activeTab, setActiveTab, marketDataStatus, symbol, setSymbol }) {
   const tabs = [
     { id: 'overview', label: 'Dashboard', icon: Activity },
     { id: 'charts', label: 'Multi-Timeframe TA', icon: BarChart2 },
@@ -62,13 +63,21 @@ export default function Navbar({ activeTab, setActiveTab, marketDataStatus }) {
           </div>
       </nav>
 
-        <div className="hidden min-w-fit items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-2 lg:flex" title={marketDataStatus?.ticker?.source || 'Checking market data source'}>
+        <div className="flex min-w-fit items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-2" title={marketDataStatus?.ticker?.source || 'Checking market data source'}>
           <span className="relative flex h-2 w-2">
             <span className={`absolute inline-flex h-full w-full rounded-full ${statusColor} opacity-30`}></span>
             <span className={`relative inline-flex h-2 w-2 rounded-full ${statusColor}`}></span>
           </span>
-          <span className="text-[10px] font-medium text-[#a7adba]">{statusLabel}</span>
-          <span className="text-[10px] font-bold text-white">BTCUSDT</span>
+          <span className="hidden text-[10px] font-medium text-[#a7adba] sm:inline">{statusLabel}</span>
+          <label className="sr-only" htmlFor="market-symbol">Market pair</label>
+          <select
+            id="market-symbol"
+            value={symbol}
+            onChange={event => setSymbol(event.target.value)}
+            className="max-w-[108px] bg-transparent text-[10px] font-bold text-white outline-none"
+          >
+            {SUPPORTED_SYMBOLS.map(pair => <option key={pair} value={pair} className="bg-[#0d0f13]">{pair}</option>)}
+          </select>
         </div>
       </div>
     </header>
